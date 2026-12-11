@@ -1,0 +1,218 @@
+# PROMETHEUS
+
+## Installation
+
+<u>**Prérequis**:</u> Configurer NTP pour que le serveur soit bien synchro entre l'heure local et celle du navigateur pour être sûr d'avoir les informations en temps réel.
+
+```
+timedatectl set-timezone Europe/Paris
+apt -y install systemd-timesyncd
+systemctl enable --now systemd-timesyncd
+```
+
+Editer le fichier /etc/systemd/timesyncd.conf et renseigner un serveur ntp publique ou privé en fonction de son infra.
+
+Voici un exemple de serveur ntp français : **https://services.renater.fr/ntp/serveurs_francais**
+
+Si c'est bien configuré, la commande timedatectl devrait retourner ça :
+
+```
+root# timedatectl
+
+Local time: Wed 2025-12-10 16:41:17 CET
+Universal time: Wed 2025-12-10 15:41:17 UTC
+ RTC time: Wed 2025-12-10 15:41:17
+Time zone: Europe/Paris (CET, +0100)
+System clock synchronized: yes
+NTP service: active
+RTC in local TZ: no
+```
+
+Lien: https://prometheus.io/download/
+
+Récupérer l'archive .tar.gz pour le système d'exploitation qui convient pour la dernière version stable "Latest".
+
+```
+wget https://github.com/prometheus/prometheus/releases/download/v3.8.0/prometheus-3.8.0.linux-amd64.tar.gz
+tar zxvf prometheus-3.8.0.linux-amd64.tar.gz
+```
+
+Préparation de l'environnement:
+
+```bash
+mv prometheus-3.8.0.linux-amd64 prometheus
+useradd --no-create-home --shell /bin/false prometheus
+mkdir /var/lib/prometheus
+cp prometheus/prometheus /usr/local/bin
+cp prometheus/promtool /usr/loca/bin
+mv prometheus /etc/
+chown -R prometheus: /etc/prometheus
+chown -R prometheus: /var/lib/prometheus
+```
+
+<u>**Systemd**</u>
+
+Afin que le service tourne en temps réel sans devoir le relancer manuellement, il faut l'exécuter via systemd. Créer un fichier dans /lib/systemd/system/prometheus.service:
+
+```bash
+[Unit]
+Description=Prometheus Monitoring System
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=root
+Group=root
+Type=simple
+ExecStart=/usr/local/bin/prometheus \
+  --config.file=/etc/prometheus/prometheus.yaml \
+  --web.console.templates=/etc/prometheus/consoles \
+  --web.console.libraries=/etc/prometheus/console_libraries \
+  --storage.tsdb.path=/var/lib/prometheus
+
+Restart=on-failure
+RestartSec=5
+
+NoNewPrivileges=true
+Protectsystem=full
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Puis recharger systemd:
+
+```bash
+systemctl daemon-reload
+systemctl enable --now prometheus
+systemctl start prometheus
+root# systemctl status prometheus
+● prometheus.service - Prometheus Monitoring System
+     Loaded: loaded (/usr/lib/systemd/system/prometheus.service; disabled; preset: enabled)
+     Active: active (running) since Wed 2025-12-10 16:19:12 CET; 29min ago
+ Invocation: e4f39de3354f4bb3bf96894a083fccd1
+   Main PID: 110641 (prometheus)
+      Tasks: 13 (limit: 19026)
+     Memory: 35.6M (peak: 38.2M)
+        CPU: 2.895s
+     CGroup: /system.slice/prometheus.service
+             └─110641 /usr/local/bin/prometheus --config.file=/etc/prometheus/prometheus.yaml --web.console.templates=/etc/prometheus/consoles --web.console.libraries=/etc/prometheus/console_libraries --storage.tsdb.path=/var/lib/prometheus
+
+Dec 10 16:19:12 preprod prometheus[110641]: time=2025-12-10T16:19:12.783+01:00 level=INFO source=head.go:752 msg="On-disk memory mappable chunks replay completed" component=tsdb duration=3.392µs
+Dec 10 16:19:12 preprod prometheus[110641]: time=2025-12-10T16:19:12.783+01:00 level=INFO source=head.go:760 msg="Replaying WAL, this may take a while" component=tsdb
+Dec 10 16:19:12 preprod prometheus[110641]: time=2025-12-10T16:19:12.783+01:00 level=INFO source=head.go:833 msg="WAL segment loaded" component=tsdb segment=0 maxSegment=0 duration=205.185µs
+Dec 10 16:19:12 preprod prometheus[110641]: time=2025-12-10T16:19:12.783+01:00 level=INFO source=head.go:870 msg="WAL replay completed" component=tsdb checkpoint_replay_duration=11.035µs wal_replay_duration=242.707µs wbl_replay_duration=129ns chunk_snap>
+Dec 10 16:19:12 preprod prometheus[110641]: time=2025-12-10T16:19:12.785+01:00 level=INFO source=main.go:1322 msg="filesystem information" fs_type=EXT4_SUPER_MAGIC
+Dec 10 16:19:12 preprod prometheus[110641]: time=2025-12-10T16:19:12.785+01:00 level=INFO source=main.go:1325 msg="TSDB started"
+Dec 10 16:19:12 preprod prometheus[110641]: time=2025-12-10T16:19:12.785+01:00 level=INFO source=main.go:1510 msg="Loading configuration file" filename=/etc/prometheus/prometheus.yaml
+Dec 10 16:19:12 preprod prometheus[110641]: time=2025-12-10T16:19:12.785+01:00 level=INFO source=main.go:1550 msg="Completed loading of configuration file" db_storage=923ns remote_storage=1.091µs web_handler=458ns query_engine=896ns scrape=122.63µs scra>
+Dec 10 16:19:12 preprod prometheus[110641]: time=2025-12-10T16:19:12.785+01:00 level=INFO source=main.go:1286 msg="Server is ready to receive web requests."
+Dec 10 16:19:12 preprod prometheus[110641]: time=2025-12-10T16:19:12.785+01:00 level=INFO source=manager.go:190 msg="Starting rule manager..." component="rule manager"
+
+```
+
+Si tout s'est bien passé, on peux accéder à l'interface web :
+
+http://192.168.1.179:9090/query
+
+![](img/prometheus-home.png)
+
+## Découverte de l'interface
+
+- "**Query**": Permet d'exécuter des requêtes précises, par exemple "**up**" pour afficher toutes les instances sous surveillance qui sont bien actives. 
+
+Le sous onglet "**Graph**" qui permet de voir plus d'informations comme depuis quand l'agent a remonté son état.
+
+- "**Alerts**": Affiche toutes les alertes qui sont remontées selon les filtres configurés au préalable
+- "**Status**": Propose différents liens comme la santé des cibles et des règles, la découverte des services sur le réseau etc.
+
+## Configuration de prometheus
+
+On peux retrouver la configuration actuellement active dans "**Status**" > "**Configuration**".
+C'est ici qu'il faudra indiquer toutes les instances à surveiller, le port de l'interface à utiliser, la configuration d'ssl notamment.
+
+## Node exporter
+
+Node exporter est l'agent sur la cible qui enverra les différentes métriques au serveur.
+Il faudra se connecter à l'instance qui sera la cible puis installer l'agent :
+
+```bash
+sudo useradd --no-create-home --shell /usr/sbin/nologin node_exporter
+wget https://github.com/prometheus/node_exporter/releases/latest/download/node_exporter-*.linux-amd64.tar.gz
+tar -xvf node_exporter-*.linux-amd64.tar.gz
+sudo mv node_exporter-*/node_exporter /usr/local/bin/
+sudo chown node_exporter:node_exporter /usr/local/bin/node_exporter
+sudo mkdir -p /var/lib/node_exporter/textfile
+sudo chown -R node_exporter:node_exporter /var/lib/node_exporter
+```
+
+Créer le service dans /lib/systemd/system/node_exporter.service:
+
+```bash
+[Unit]
+Description=Prometheus Node Exporter
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=node_exporter
+Group=node_exporter
+Type=simple
+ExecStart=/usr/local/bin/node_exporter \
+    --web.listen-address=":9100" \
+    --collector.textfile.directory=/var/lib/node_exporter/textfile
+
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Puis recharger systemd:
+
+```bash
+systemctl daemon-reload
+systemctl enable --now  node_exporter
+systemctl start node_exporter
+# systemctl status node_exporter
+● node_exporter.service - Prometheus Node Exporter
+     Loaded: loaded (/usr/lib/systemd/system/node_exporter.service; enabled; preset: enabled)
+     Active: active (running) since Wed 2025-12-10 17:27:37 CET; 11min ago
+ Invocation: 8357f8a3fd1747118faa0ef73c5b77fb
+   Main PID: 2041 (node_exporter)
+      Tasks: 6 (limit: 19026)
+     Memory: 8.3M (peak: 9.5M)
+        CPU: 4.011s
+     CGroup: /system.slice/node_exporter.service
+             └─2041 /usr/local/bin/node_exporter --web.listen-address=:9100
+
+Dec 10 17:27:37 vaultwarden node_exporter[2041]: time=2025-12-10T17:27:37.485+01:00 level=INFO source=node_exporter.go:141 msg=uname
+Dec 10 17:27:37 vaultwarden node_exporter[2041]: time=2025-12-10T17:27:37.485+01:00 level=INFO source=node_exporter.go:141 msg=vmstat
+Dec 10 17:27:37 vaultwarden node_exporter[2041]: time=2025-12-10T17:27:37.485+01:00 level=INFO source=node_exporter.go:141 msg=watchdog
+Dec 10 17:27:37 vaultwarden node_exporter[2041]: time=2025-12-10T17:27:37.485+01:00 level=INFO source=node_exporter.go:141 msg=xfs
+Dec 10 17:27:37 vaultwarden node_exporter[2041]: time=2025-12-10T17:27:37.485+01:00 level=INFO source=node_exporter.go:141 msg=zfs
+Dec 10 17:27:37 vaultwarden node_exporter[2041]: time=2025-12-10T17:27:37.488+01:00 level=INFO source=tls_config.go:346 msg="Listening on" address=[::]:9100
+Dec 10 17:27:37 vaultwarden node_exporter[2041]: time=2025-12-10T17:27:37.488+01:00 level=INFO source=tls_config.go:349 msg="TLS is disabled." http2=false address=[::]:9100
+Dec 10 17:27:43 vaultwarden systemd[1]: /usr/lib/systemd/system/node_exporter.service:12: Unknown key '--collector.textfile.directory' in section [Service], ignoring.
+Dec 10 17:38:15 vaultwarden systemd[1]: /usr/lib/systemd/system/node_exporter.service:12: Unknown key '--collector.textfile.directory' in section [Service], ignoring.
+Dec 10 17:38:36 vaultwarden systemd[1]: /usr/lib/systemd/system/node_exporter.service:12: Unknown key '--collector.textfile.directory' in section [Service], ignoring.
+```
+
+Il faudra maintenant indiquer au serveur de récupérer les métriques depuis la nouvelle instance. Pour ça, éditer le fichier de configuration dans /etc/prometheus/prometheus.yaml et rajouter autant de targets que nécessaire:
+
+```yaml
+static_configs:
+      - targets: ["localhost:9090","192.168.10.3:9100"]
+```
+
+Il faudra ensuite redémarrer prompetheus pour appliquer les changements :
+
+```
+$ systemctl restart prometheus
+```
+
